@@ -1,0 +1,1365 @@
+From 1a01fee11b1f80b6abc3d2886101e9c7d2f7fde6 Mon Sep 17 00:00:00 2001
+From: Basanagouda Nagappa Koppad <basanagouda.nagappa.koppad@intel.com>
+Date: Thu, 8 Oct 2026 05:23:19 +0000
+Subject: [PATCH] Test: Add AVF Linux VM with OCI containers evaluation patches
+
+Add the patches that autopatch applies on lunch for evaluating Linux
+VMs that run OCI containers on AVF. VM images are sideloaded with adb
+and started automatically at boot with the `vm run` tool.
+
+- bsp_diff/caas/device/intel/mixins/
+  0084-Test-Set-up-Linux-VMs-with-OCI-containers-on-AVF.patch:
+  adds avf-container-vm. It has the boot-time VM launcher and init
+  script (installed when ENABLE_AVF=true), host scripts to build Debian
+  guest images with Podman containers and sideload them, sample VM
+  profiles and documentation.
+
+Test and evaluation only: VM files live in /data/local/tmp and the
+launcher runs in the shell domain.
+
+Tested on Edge Android 16 with SELinux enforcing: the VM starts
+at boot with no SELinux denials, nginx and Redis run in the VM, the
+networked VM gets a DHCP address, and Android reaches the containers
+on the VM's IP.
+
+Tracked-On: NA
+Signed-off-by: Basanagouda Nagappa Koppad <basanagouda.nagappa.koppad@intel.com>
+---
+ ...Linux-VMs-with-OCI-containers-on-AVF.patch | 1325 +++++++++++++++++
+ 1 file changed, 1325 insertions(+)
+ create mode 100644 bsp_diff/caas/device/intel/mixins/0084-Test-Set-up-Linux-VMs-with-OCI-containers-on-AVF.patch
+
+diff --git a/bsp_diff/caas/device/intel/mixins/0084-Test-Set-up-Linux-VMs-with-OCI-containers-on-AVF.patch b/bsp_diff/caas/device/intel/mixins/0084-Test-Set-up-Linux-VMs-with-OCI-containers-on-AVF.patch
+new file mode 100644
+index 0000000..0704e88
+--- /dev/null
++++ b/bsp_diff/caas/device/intel/mixins/0084-Test-Set-up-Linux-VMs-with-OCI-containers-on-AVF.patch
+@@ -0,0 +1,1325 @@
++From 7246f9f194f8f08db23620926a9e487c9b231744 Mon Sep 17 00:00:00 2001
++From: Basanagouda Nagappa Koppad <basanagouda.nagappa.koppad@intel.com>
++Date: Mon, 5 Oct 2026 08:29:26 +0000
++Subject: [PATCH] Test: Set up Linux VMs with OCI containers on AVF
++
++Add avf-container-vm to the mixins repo. It builds Debian guest VMs
++that run Podman containers, sideloads them with adb and starts them
++automatically at boot with the AVF `vm run` tool. This keeps the
++container-VM test setup in the same repository as the other AVF changes.
++
++Device side (installed when ENABLE_AVF=true):
++- init.container-vm.rc starts avf_vm_launcher.sh as the shell user
++  once sys.boot_completed=1 and ro.boot.hypervisor.vm.supported=1.
++- avf_vm_launcher.sh runs `vm run` for each VM in
++  /data/local/tmp/avf-vms/<vm>/, using console and log files there.
++  Per-VM launch.conf sets VM_CPU_TOPOLOGY and VM_NETWORK; a `disabled`
++  file skips the VM. The launcher waits on every `vm run` because a
++  VM's lifetime is tied to its client, and init kills the process
++  group of a oneshot service when the service exits.
++- Both files are installed to /product: the shell domain is a core
++  domain and may not read vendor_file. init does not scan
++  etc/init/hw for them.
++
++Host side (scripts/):
++- gen/build_rootfs.sh builds a Debian 12 ext4 root disk with
++  debootstrap. It includes the Debian kernel and initramfs for direct
++  kernel boot (the microdroid kernel lacks container features), Podman
++  with netavark, and images pre-pulled from each profile's
++  containers.list. On first boot the guest creates the containers from
++  provision.conf as systemd units, seeds empty volume folders from the
++  image, and prints its IP to the console.
++- gen/generate_vm_config.sh writes vm_config.json and launch.conf.
++- gen/push_vm_to_device_staging.sh sideload
++  VM artifacts; validate_option_c_runtime.sh checks the device.
++- Profiles in vms/: demo-backend (nginx, Redis, networking on)
++
++Docs: USER_GUIDE.md, and README.
++
++Notes:
++- Test and evaluation only: VM files live in /data/local/tmp and the
++  launcher runs in the shell domain. Never ship images built with
++  --root-password.
++- No SELinux changes are needed; stock AOSP policy covers this setup.
++
++Tested on Edge Android 16 with SELinux enforcing: the
++demo-backend VM starts at boot with no SELinux denials, nginx and Redis
++run, console login works on a test image, and the networked VM gets a
++DHCP address. Android reaches nginx (port 8080) and Redis (port 6379)
++on the VM's IP.
++
++Tracked-On: NA
++Signed-off-by: Basanagouda Nagappa Koppad <basanagouda.nagappa.koppad@intel.com>
++---
++ avf-container-vm/Android.mk                   |  29 ++
++ avf-container-vm/README                       |  76 +++
++ avf-container-vm/USER_GUIDE.md                | 206 ++++++++
++ avf-container-vm/config/avf_vm_launcher.sh    | 136 ++++++
++ avf-container-vm/config/init.container-vm.rc  |  20 +
++ avf-container-vm/prebuilt/.placeholder        |   1 +
++ .../prebuilt/demo-backend/.placeholder        |   1 +
++ avf-container-vm/scripts/containers.list      |   5 +
++ avf-container-vm/scripts/gen/build_rootfs.sh  | 442 ++++++++++++++++++
++ .../scripts/gen/generate_vm_config.sh         |  90 ++++
++ .../scripts/push_vm_to_device_staging.sh      |  52 +++
++ .../scripts/validate_option_c_runtime.sh      |  51 ++
++ .../vms/demo-backend/containers.list          |   4 +
++ .../vms/demo-backend/provision.conf           |   8 +
++ avf-container-vm/vms/demo-backend/vm.conf     |   6 +
++ groups/device-specific/caas/product.mk        |   5 +
++ 16 files changed, 1132 insertions(+)
++ create mode 100644 avf-container-vm/Android.mk
++ create mode 100644 avf-container-vm/README
++ create mode 100644 avf-container-vm/USER_GUIDE.md
++ create mode 100755 avf-container-vm/config/avf_vm_launcher.sh
++ create mode 100644 avf-container-vm/config/init.container-vm.rc
++ create mode 100644 avf-container-vm/prebuilt/.placeholder
++ create mode 100644 avf-container-vm/prebuilt/demo-backend/.placeholder
++ create mode 100644 avf-container-vm/scripts/containers.list
++ create mode 100755 avf-container-vm/scripts/gen/build_rootfs.sh
++ create mode 100755 avf-container-vm/scripts/gen/generate_vm_config.sh
++ create mode 100755 avf-container-vm/scripts/push_vm_to_device_staging.sh
++ create mode 100755 avf-container-vm/scripts/validate_option_c_runtime.sh
++ create mode 100644 avf-container-vm/vms/demo-backend/containers.list
++ create mode 100644 avf-container-vm/vms/demo-backend/provision.conf
++ create mode 100644 avf-container-vm/vms/demo-backend/vm.conf
++
++diff --git a/avf-container-vm/Android.mk b/avf-container-vm/Android.mk
++new file mode 100644
++index 00000000..20ebddd5
++--- /dev/null
+++++ b/avf-container-vm/Android.mk
++@@ -0,0 +1,29 @@
+++# Copyright (C) 2026 Intel Corporation
+++# SPDX-License-Identifier: MIT
+++# AVF Container VM launcher support
+++#
+++# Installed to the product partition, not vendor: the launcher runs in the
+++# shell domain, which (as a core domain) may not read vendor_file. Product files
+++# are labeled system_file. init parses /product/etc/init directly; it does not
+++# scan subdirectories such as etc/init/hw.
+++
+++LOCAL_PATH := $(call my-dir)
+++
+++# Install init.container-vm.rc to /product/etc/init
+++include $(CLEAR_VARS)
+++LOCAL_MODULE := init.container-vm.rc
+++LOCAL_MODULE_CLASS := ETC
+++LOCAL_MODULE_TAGS := optional
+++LOCAL_PRODUCT_MODULE := true
+++LOCAL_MODULE_RELATIVE_PATH := init
+++LOCAL_SRC_FILES := config/init.container-vm.rc
+++include $(BUILD_PREBUILT)
+++
+++# Install avf_vm_launcher.sh to /product/bin
+++include $(CLEAR_VARS)
+++LOCAL_MODULE := avf_vm_launcher.sh
+++LOCAL_MODULE_CLASS := EXECUTABLES
+++LOCAL_MODULE_TAGS := optional
+++LOCAL_PRODUCT_MODULE := true
+++LOCAL_SRC_FILES := config/avf_vm_launcher.sh
+++include $(BUILD_PREBUILT)
++diff --git a/avf-container-vm/README b/avf-container-vm/README
++new file mode 100644
++index 00000000..487d6503
++--- /dev/null
+++++ b/avf-container-vm/README
++@@ -0,0 +1,76 @@
+++AVF Container VM
+++================
+++
+++Runs Linux VMs with Podman containers on Celadon CAAS (Android 16), using the
+++Android Virtualization Framework (AVF). VM images are copied to the device
+++with adb and start automatically on every boot.
+++
+++This is a test and evaluation setup, not a production design.
+++
+++
+++How it works
+++------------
+++  Android boot completes
+++    -> init starts avf_vm_launcher.sh (as the shell user)
+++    -> the launcher runs `vm run` for each VM folder in /data/local/tmp/avf-vms/
+++    -> AVF (crosvm) boots the VM with its own Linux kernel
+++    -> systemd in the VM starts the containers
+++
+++A VM is a Debian 12 disk image plus its kernel and initrd. Container images
+++are stored in the disk image when it is built, so containers start without a
+++network.
+++
+++
+++What the BSP needs
+++------------------
+++All of this is already in the Celadon tree:
+++  - AVF enabled (ENABLE_AVF=true, the default): KVM, the com.android.virt
+++    APEX and the hypervisor properties.
+++  - The launcher and its init script, installed to /product from this folder.
+++
+++Not included: VM networking. The AOSP `vm` tool ignores `--network-supported`
+++for raw VM configs. Add this line in
+++packages/modules/Virtualization/android/vm/src/run.rs, in command_run(), after
+++the `teeServices` line, then rebuild:
+++
+++    vm_config.networkSupported = config.common.network_supported();
+++
+++Without it, VMs start but have no network interface. See "Enable VM networking"
+++in USER_GUIDE.md.
+++
+++No SELinux changes are needed.
+++
+++
+++Folder contents
+++---------------
+++  config/          Launcher and init script (installed to /product)
+++  vms/<vm>/        VM profiles: vm.conf, containers.list, provision.conf
+++  scripts/gen/     build_rootfs.sh: builds a VM image from a profile
+++  scripts/         push_vm_to_device_staging.sh: copies a VM to the device
+++                   validate_option_c_runtime.sh: checks VMs on the device
+++  prebuilt/<vm>/   Build output
+++
+++Sample profile: demo-backend (nginx and Redis, with networking). It has been
+++tested on a device.
+++
+++
+++Quick start
+++-----------
+++On an Ubuntu or Debian PC with debootstrap and internet access:
+++
+++  cd device/intel/mixins/avf-container-vm/scripts
+++  sudo gen/build_rootfs.sh --profile demo-backend
+++  ./push_vm_to_device_staging.sh demo-backend ../prebuilt/demo-backend
+++  adb reboot
+++  ./validate_option_c_runtime.sh
+++
+++
+++Limitations
+++-----------
+++  - Only one VM at a time can have a network.
+++  - VMs started at boot take no console input. Logging in needs a test image
+++    and a VM started by hand.
+++  - Files in /data/local/tmp can be changed or deleted from adb shell.
+++  - VM images are not part of the Android build; they are copied with adb.
+++
+++See USER_GUIDE.md for setup, checks and troubleshooting.
++diff --git a/avf-container-vm/USER_GUIDE.md b/avf-container-vm/USER_GUIDE.md
++new file mode 100644
++index 00000000..6335ceab
++--- /dev/null
+++++ b/avf-container-vm/USER_GUIDE.md
++@@ -0,0 +1,206 @@
+++# AVF Container VM — User Guide
+++
+++See `README` for an overview and the BSP requirements. This guide covers building a VM, copying it to the device, checking that it runs, and fixing common problems.
+++
+++All commands are run from `device/intel/mixins/avf-container-vm/scripts`.
+++
+++## 1. Build a VM image
+++
+++### Profile
+++
+++A profile is a folder in `vms/<vm>/` with three files.
+++
+++`vm.conf`:
+++```bash
+++VM_NAME=my-workload
+++VM_MEMORY_MB=2048
+++VM_CPUS=2              # a CPU count, or match_host
+++VM_NETWORK=false       # true for the one VM that needs a network
+++VM_DISK_SIZE_GB=10
+++```
+++
+++`containers.list`: images to store in the VM, one per line.
+++```
+++docker.io/library/nginx:alpine
+++docker.io/library/redis:7-alpine
+++```
+++
+++`provision.conf`: containers to create, one per line, as `name|image|ports|volumes|extra-args`. Separate several ports or volumes with spaces.
+++```
+++nginx-proxy|docker.io/library/nginx:alpine|8080:80|/data/nginx/html:/usr/share/nginx/html|
+++redis-cache|docker.io/library/redis:7-alpine|6379:6379|/data/redis:/data|--env REDIS_MAXMEMORY=256mb
+++```
+++
+++- A bind-mount folder that is empty on first boot gets the image's own files, so defaults such as nginx's start page are kept. Folders that already have files are left alone.
+++- `extra-args` is split on spaces; quotes are not supported.
+++
+++### Build
+++
+++```bash
+++sudo gen/build_rootfs.sh --profile my-workload
+++```
+++
+++The output in `prebuilt/my-workload/` is `root_part`, `vmlinuz`, `initrd.img`, `vm_config.json` and `launch.conf`. Use `--all` to build every profile.
+++
+++On the VM's first boot, the containers in `provision.conf` are created and set to start on every boot.
+++
+++## 2. Copy the VM to the device
+++
+++```bash
+++./push_vm_to_device_staging.sh my-workload ../prebuilt/my-workload [adb-serial]
+++adb reboot
+++```
+++
+++The VM is copied to `/data/local/tmp/avf-vms/my-workload/`. After the reboot it starts automatically, and these files appear next to it:
+++
+++| File | Content |
+++|---|---|
+++| `console.log` | VM console: boot messages, container output |
+++| `stdout.log` | Output of `vm run` |
+++| `vm.pid` | Process ID of `vm run`; kill it to stop the VM |
+++
+++### Using an existing image
+++
+++Any folder with a `vm_config.json` can be pushed the same way. The script pushes `vm_config.json`, every file it refers to (such as `root_part`, `vmlinuz`, `initrd.img`, `efi_part`), and `launch.conf` if present. It stops with an error if a file is missing. Before you push, check that:
+++
+++- The kernel supports containers (overlayfs, netfilter, namespaces, cgroups). The Debian `linux-image-amd64` kernel does. The Microdroid kernel in the AVF APEX does not.
+++- Every file path in `vm_config.json` points into `/data/local/tmp/avf-vms/<vm>/`, or uses `$PAYLOAD_DIR/`, which the launcher replaces with that folder.
+++- `"protected"` is `false`.
+++
+++`vm run` ignores keys it does not know, such as `network` or `gpu`. Turn on networking in `launch.conf` instead (section 3).
+++
+++### Enable VM networking
+++The `vm run` tool in the AOSP `packages/modules/Virtualization` project accepts `--network-supported`, but it does not pass the setting to VMs that use a raw VM config (as this sample does). Without this change, the VM has no network interface. Make the change once in your source tree, before you build Android.
+++
+++1. Open `packages/modules/Virtualization/android/vm/src/run.rs` in the function `command_run()`.
+++2. Add the line marked with `+` after the `teeServices` line:
+++
+++   ```diff
+++        vm_config.teeServices = config.common.tee_services().to_vec();
+++   +    vm_config.networkSupported = config.common.network_supported();
+++        run(
+++            get_service()?.as_ref(),
+++            &VirtualMachineConfig::RawConfig(vm_config),
+++   ```
+++
+++   Or run this command from the source folder:
+++
+++   ```bash
+++   cd <android-source>/packages/modules/Virtualization
+++   sed -i '/vm_config.teeServices = config.common.tee_services().to_vec();/a\    vm_config.networkSupported = config.common.network_supported();' android/vm/src/run.rs
+++   ```
+++
+++3. Check the change:
+++
+++   ```bash
+++   git diff android/vm/src/run.rs
+++   ```
+++
+++   The output shows one added line, `vm_config.networkSupported = config.common.network_supported();`.
+++
+++With this change, `vm run --network-supported` makes AVF create the `avf_tap_fixed` network interface and share Android's connection with the VM.
+++
+++
+++## 3. Start-up settings
+++
+++`launch.conf` in the VM folder controls how the launcher starts the VM:
+++```
+++VM_CPU_TOPOLOGY=cpu_count=2      # or one_cpu, match_host
+++VM_NETWORK=true                  # default false
+++```
+++To skip a VM at boot, create a file named `disabled` in its folder.
+++
+++### Networking
+++
+++With `VM_NETWORK=true`, Android gives the VM an address with DHCP and shares its own connection with it. The VM prints its address to `console.log` as `report-ip: <interface> <ip>/<prefix>`.
+++
+++- Only the first VM (by folder name) with `VM_NETWORK=true` gets a network. The others start without one.
+++- Do not run the Android Linux Terminal app at the same time; it uses the same network interface.
+++- Android apps reach a container at `<vm-ip>:<published-port>`.
+++
+++To turn networking on for a VM that is already on the device:
+++```bash
+++adb shell "echo VM_NETWORK=true >> /data/local/tmp/avf-vms/demo-backend/launch.conf"
+++adb reboot
+++```
+++
+++## 4. Check that it works
+++
+++```bash
+++./validate_option_c_runtime.sh [adb-serial]
+++```
+++
+++It shows the launcher state, running VMs, launcher logs, the end of each `console.log`, SELinux denials and the network state.
+++
+++Check the containers without logging in:
+++```bash
+++adb shell "grep -E 'provision-containers|podman-container@' /data/local/tmp/avf-vms/demo-backend/console.log"
+++```
+++
+++Check access from Android to the networked VM:
+++```bash
+++adb shell "grep report-ip /data/local/tmp/avf-vms/demo-backend/console.log"   # VM address
+++IP=<vm-ip>
+++adb shell "printf 'GET / HTTP/1.0\r\n\r\n' | nc $IP 8080"   # nginx page
+++adb shell "printf 'PING\r\n' | nc $IP 6379"                 # +PONG from Redis
+++```
+++
+++## 5. Log in to a VM (test images only)
+++
+++Root login is locked by default, and VMs started at boot take no console input. To log in:
+++
+++1. Build a test image with a root password and push it. The push script stops the copy of the VM started at boot before it replaces the disk.
+++   ```bash
+++   sudo gen/build_rootfs.sh --profile demo-backend --root-password <pw>
+++   ./push_vm_to_device_staging.sh demo-backend ../prebuilt/demo-backend
+++   ```
+++2. Check that the VM is not running. Two VMs must never use the same `root_part`, or the disk gets corrupted.
+++   ```bash
+++   D=/data/local/tmp/avf-vms/demo-backend
+++   adb shell /apex/com.android.virt/bin/vm list      # should list no VM
+++   ```
+++   If it still runs, stop it with `adb shell "kill \$(cat $D/vm.pid)"`.
+++3. Start the VM with the console in your terminal:
+++   ```bash
+++   adb shell -t /apex/com.android.virt/bin/vm run --name demo-backend \
+++       --cpu-topology cpu_count=2 --network-supported $D/vm_config.json
+++   ```
+++   `--network-supported` gives the VM its network. Leave it out for a VM that has `VM_NETWORK=false`.
+++   Log in as `root`. Leave with `poweroff`; Ctrl-C kills the VM.
+++4. Inside the VM:
+++   ```bash
+++   podman ps                                             # containers and status
+++   podman logs nginx-proxy
+++   podman exec redis-cache redis-cli ping                # PONG
+++   ip -br addr; ip route                                 # network address and route
+++   timeout 5 bash -c '</dev/tcp/1.1.1.1/443' && echo OK  # internet over TCP
+++   ```
+++   `ping` to internet hosts may fail on networks that block ICMP. Use the TCP test instead. If the network needs a proxy, pass it to the tools in the VM, for example `HTTPS_PROXY=http://<proxy>:<port> podman pull ...`.
+++5. After `poweroff`, reboot the device to return to automatic start.
+++
+++Never ship an image built with `--root-password`.
+++
+++## 6. Manage VMs
+++
+++| Action | Command |
+++|---|---|
+++| Stop one VM | `adb shell 'kill $(cat /data/local/tmp/avf-vms/<vm>/vm.pid)'` |
+++| Stop all VMs | `adb root && adb shell stop avf_vm_launcher` |
+++| Restart all VMs | `adb root && adb shell 'stop avf_vm_launcher; start avf_vm_launcher'`, or reboot |
+++| Skip a VM at boot | `adb shell touch /data/local/tmp/avf-vms/<vm>/disabled` |
+++| Remove a VM | `adb shell rm -r /data/local/tmp/avf-vms/<vm>` |
+++
+++Changes made inside a VM are kept across reboots until `root_part` is replaced.
+++
+++## 7. Troubleshooting
+++
+++| Problem | What to check |
+++|---|---|
+++| `VMs are not supported` | `adb shell getprop ro.boot.hypervisor.vm.supported` must be `1`. Check that the build has `ENABLE_AVF=true`. |
+++| No VM starts and the launcher shows no logs | `adb shell getprop init.svc.avf_vm_launcher` should be `running`. Check that `/product/bin/avf_vm_launcher.sh` exists; it is installed only in `userdebug` and `eng` builds. |
+++| `Skipping <vm>: missing ...` in `adb shell logcat -s avf_vm_launcher` | A file named in `vm_config.json` is not in the VM folder. |
+++| VM stops right after starting | Look at `stdout.log` and `console.log`. Usually a wrong kernel, initrd or `root=` in `params`. |
+++| Kernel panic: cannot mount root | The initrd lacks `virtio_blk`/`virtio_pci`, or the root disk is not `/dev/vda1`. |
+++| Containers not running | In the VM, run `systemctl status provision-containers 'podman-container@*'`. To run first-boot setup again, delete `/var/lib/provision-containers.done` and reboot the VM. |
+++| Networked VM has no address | `adb shell logcat -s avf_vm_launcher` should show `network=yes`. If it shows `network=no`, set `VM_NETWORK=true`, or another VM already has the network. If `network=yes` but `adb shell ip addr show avf_tap_fixed` shows nothing, the `vm` networking change is missing from the build (see "Enable VM networking" in section 2). |
+++| VM has an address but no internet | Check Android itself: `adb shell ping -c3 8.8.8.8`. The VM uses Android's connection. Also check whether the network needs a proxy. |
++diff --git a/avf-container-vm/config/avf_vm_launcher.sh b/avf-container-vm/config/avf_vm_launcher.sh
++new file mode 100755
++index 00000000..eedc150e
++--- /dev/null
+++++ b/avf-container-vm/config/avf_vm_launcher.sh
++@@ -0,0 +1,136 @@
+++#!/system/bin/sh
+++# Copyright (C) 2026 Intel Corporation
+++# SPDX-License-Identifier: MIT
+++# Starts every VM sideloaded under /data/local/tmp/avf-vms/<vm>/ with `vm run`.
+++#
+++# Each <vm>/ directory needs a vm_config.json plus the files it references
+++# (root_part, vmlinuz, initrd.img, ...). Optional files:
+++#   launch.conf  VM_CPU_TOPOLOGY=one_cpu|match_host|cpu_count=N
+++#                VM_NETWORK=true|false (default false)
+++#   disabled     skip this VM
+++#
+++# AVF has a single VM network interface (avf_tap_fixed), so only the first VM
+++# with VM_NETWORK=true gets a network; any others start without one. This needs
+++# a `vm` binary with the networkSupported change described in USER_GUIDE.md.
+++#
+++# This script must stay alive until all VMs exit: init kills the whole process
+++# group of a oneshot service when its main process exits, and a VM dies with
+++# its `vm run` client.
+++VM_ROOT="/data/local/tmp/avf-vms"
+++VM_BIN="/apex/com.android.virt/bin/vm"
+++LOG_TAG="avf_vm_launcher"
+++NETWORK_VM=""
+++
+++log_info() {
+++    log -t "${LOG_TAG}" -p i "$1"
+++}
+++
+++log_warn() {
+++    log -t "${LOG_TAG}" -p w "$1"
+++}
+++
+++log_error() {
+++    log -t "${LOG_TAG}" -p e "$1"
+++}
+++
+++# Print the value of JSON string key $1 in file $2 (one per line).
+++json_values() {
+++    grep -oE "\"($1)\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$2" | sed -E 's/.*"([^"]*)"$/\1/'
+++}
+++
+++# Print the value of KEY $1 from launch.conf in VM directory $2, if any. The
+++# last line wins, so a setting can be overridden by appending to the file.
+++launch_conf_value() {
+++    [ -f "$2/launch.conf" ] || return 0
+++    sed -nE "s/^$1=\"?([^\"]*)\"?\$/\\1/p" "$2/launch.conf" | tail -n 1
+++}
+++
+++# The vm CLI always overrides cpu_topology from vm_config.json, so pass it
+++# explicitly: launch.conf first, then the JSON value, then the CLI default.
+++cpu_topology() {
+++    vm_dir="$1"
+++    config="$2"
+++    topology=$(launch_conf_value VM_CPU_TOPOLOGY "${vm_dir}")
+++    if [ -z "${topology}" ]; then
+++        topology=$(json_values cpu_topology "${config}")
+++    fi
+++    echo "${topology:-one_cpu}"
+++}
+++
+++launch_vm() {
+++    vm_dir="$1"
+++    vm_name=$(basename "${vm_dir}")
+++    config="${vm_dir}/vm_config.json"
+++    resolved="${vm_dir}/.vm_config.resolved.json"
+++
+++    [ -f "${config}" ] || return 1
+++
+++    if [ -f "${vm_dir}/disabled" ]; then
+++        log_info "Skipping ${vm_name}: disabled"
+++        return 1
+++    fi
+++
+++    # AOSP Terminal (Debian) images refer to their own directory as $PAYLOAD_DIR.
+++    if ! sed "s#\\\$PAYLOAD_DIR#${vm_dir}#g" "${config}" > "${resolved}"; then
+++        log_error "Skipping ${vm_name}: cannot write ${resolved}"
+++        return 1
+++    fi
+++
+++    missing=0
+++    for f in $(json_values 'path|image|kernel|initrd|bootloader' "${resolved}"); do
+++        if [ ! -f "${f}" ]; then
+++            log_warn "Skipping ${vm_name}: missing ${f}"
+++            missing=1
+++        fi
+++    done
+++    [ "${missing}" -eq 0 ] || return 1
+++
+++    topology=$(cpu_topology "${vm_dir}" "${resolved}")
+++
+++    net_args=""
+++    network=no
+++    if [ "$(launch_conf_value VM_NETWORK "${vm_dir}")" = "true" ]; then
+++        if [ -z "${NETWORK_VM}" ]; then
+++            NETWORK_VM="${vm_name}"
+++            net_args="--network-supported"
+++            network=yes
+++        else
+++            log_warn "${vm_name}: networking already used by ${NETWORK_VM}; starting without network"
+++        fi
+++    fi
+++
+++    # vm.pid holds the `vm run` PID; killing it stops the VM.
+++    (
+++        "${VM_BIN}" run ${net_args} --name "${vm_name}" --cpu-topology "${topology}" \
+++            --console "${vm_dir}/console.log" --log "${vm_dir}/vm.log" \
+++            "${resolved}" > "${vm_dir}/stdout.log" 2>&1 &
+++        echo "$!" > "${vm_dir}/vm.pid"
+++        wait $!
+++        log_warn "VM ${vm_name} exited with status $?"
+++    ) &
+++    log_info "VM ${vm_name} started (cpu_topology=${topology}, network=${network})"
+++}
+++
+++main() {
+++    if [ ! -x "${VM_BIN}" ]; then
+++        log_error "vm binary not found at ${VM_BIN}"
+++        exit 1
+++    fi
+++
+++    mkdir -p "${VM_ROOT}"
+++
+++    started=0
+++    for vm_dir in "${VM_ROOT}"/*/; do
+++        [ -d "${vm_dir}" ] || continue
+++        if launch_vm "${vm_dir%/}"; then
+++            started=$((started + 1))
+++            sleep 2
+++        fi
+++    done
+++
+++    log_info "VM launcher started ${started} VM(s)"
+++    wait
+++    log_info "All VMs exited"
+++}
+++
+++main "$@"
++diff --git a/avf-container-vm/config/init.container-vm.rc b/avf-container-vm/config/init.container-vm.rc
++new file mode 100644
++index 00000000..a5d7bd17
++--- /dev/null
+++++ b/avf-container-vm/config/init.container-vm.rc
++@@ -0,0 +1,20 @@
+++# Copyright (C) 2026 Intel Corporation
+++# SPDX-License-Identifier: MIT
+++# AVF VM launcher service
+++#
+++# Starts the VMs sideloaded under /data/local/tmp/avf-vms/ once boot completes.
+++# The service keeps running while any VM is running; `stop avf_vm_launcher`
+++# stops all VMs. The launcher creates /data/local/tmp/avf-vms itself.
+++#
+++# Installed on /product (with the launcher script) because the shell domain,
+++# being a core domain, may not read files on /vendor.
+++on property:sys.boot_completed=1 && property:ro.boot.hypervisor.vm.supported=1
+++    start avf_vm_launcher
+++
+++service avf_vm_launcher /system/bin/sh /product/bin/avf_vm_launcher.sh
+++    class late_start
+++    user shell
+++    group shell system
+++    disabled
+++    oneshot
+++    seclabel u:r:shell:s0
++diff --git a/avf-container-vm/prebuilt/.placeholder b/avf-container-vm/prebuilt/.placeholder
++new file mode 100644
++index 00000000..48cdce85
++--- /dev/null
+++++ b/avf-container-vm/prebuilt/.placeholder
++@@ -0,0 +1 @@
+++placeholder
++diff --git a/avf-container-vm/prebuilt/demo-backend/.placeholder b/avf-container-vm/prebuilt/demo-backend/.placeholder
++new file mode 100644
++index 00000000..a1dee13a
++--- /dev/null
+++++ b/avf-container-vm/prebuilt/demo-backend/.placeholder
++@@ -0,0 +1 @@
+++Placeholder: run scripts/gen/build_rootfs.sh --profile demo-backend to generate
++diff --git a/avf-container-vm/scripts/containers.list b/avf-container-vm/scripts/containers.list
++new file mode 100644
++index 00000000..a75258d4
++--- /dev/null
+++++ b/avf-container-vm/scripts/containers.list
++@@ -0,0 +1,5 @@
+++# Container images to pre-pull into the VM rootfs
+++# One image per line. Lines starting with # are ignored.
+++docker.io/library/alpine:latest
+++docker.io/library/nginx:alpine
+++# docker.io/library/redis:7-alpine
++diff --git a/avf-container-vm/scripts/gen/build_rootfs.sh b/avf-container-vm/scripts/gen/build_rootfs.sh
++new file mode 100755
++index 00000000..0a2bfb1a
++--- /dev/null
+++++ b/avf-container-vm/scripts/gen/build_rootfs.sh
++@@ -0,0 +1,442 @@
+++#!/bin/bash
+++# Copyright (C) 2026 Intel Corporation
+++# SPDX-License-Identifier: MIT
+++# =============================================================================
+++# build_rootfs.sh - Build a Debian rootfs + guest kernel for an AVF VM profile
+++# =============================================================================
+++# Creates an ext4 rootfs image with podman and the profile's containers, and
+++# exports the Debian kernel and initramfs installed in it. The VM must boot its
+++# own kernel: microdroid_kernel lacks overlayfs, netfilter and namespaces,
+++# which containers need.
+++#
+++# Output (prebuilt/<vm-name>/): root_part, vmlinuz, initrd.img,
+++#                               vm_config.json, launch.conf
+++#
+++# Usage:
+++#   sudo ./build_rootfs.sh --profile <vm-name> [--output DIR] [--root-password PW]
+++#   sudo ./build_rootfs.sh --all [--output DIR] [--root-password PW]
+++#
+++# --root-password unlocks root login on the VM console. Test images only: by
+++# default root is locked and nobody can log in.
+++# =============================================================================
+++
+++set -euo pipefail
+++
+++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+++PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+++VMS_DIR="${PROJECT_ROOT}/vms"
+++OUTPUT_DIR="${PROJECT_ROOT}/prebuilt"
+++TARGET_PROFILE=""
+++BUILD_ALL=false
+++DEBIAN_MIRROR="${DEBIAN_MIRROR:-http://deb.debian.org/debian}"
+++DEBIAN_RELEASE="${DEBIAN_RELEASE:-bookworm}"
+++ROOT_PASSWORD=""
+++
+++while [[ $# -gt 0 ]]; do
+++    case "$1" in
+++        --profile)
+++            TARGET_PROFILE="$2"
+++            shift 2
+++            ;;
+++        --output)
+++            OUTPUT_DIR="$2"
+++            shift 2
+++            ;;
+++        --all)
+++            BUILD_ALL=true
+++            shift
+++            ;;
+++        --mirror)
+++            DEBIAN_MIRROR="$2"
+++            shift 2
+++            ;;
+++        --root-password)
+++            ROOT_PASSWORD="$2"
+++            shift 2
+++            ;;
+++        --help|-h)
+++            echo "Usage: sudo $0 --profile <vm-name> [--output DIR] [--root-password PW]"
+++            echo "       sudo $0 --all [--output DIR] [--root-password PW]"
+++            exit 0
+++            ;;
+++        *)
+++            echo "Unknown arg: $1"
+++            exit 1
+++            ;;
+++    esac
+++done
+++
+++if [[ ${EUID} -ne 0 ]]; then
+++    echo "ERROR: Must run as root (need mount, chroot, debootstrap)"
+++    exit 1
+++fi
+++
+++if [[ "${OUTPUT_DIR}" != /* ]]; then
+++    OUTPUT_DIR="$(pwd)/${OUTPUT_DIR}"
+++fi
+++OUTPUT_DIR="$(readlink -m "${OUTPUT_DIR}")"
+++mkdir -p "${OUTPUT_DIR}"
+++
+++for cmd in debootstrap mkfs.ext4 truncate; do
+++    command -v "$cmd" >/dev/null 2>&1 || {
+++        echo "ERROR: $cmd not found"
+++        exit 1
+++    }
+++done
+++
+++if [[ -z "${TARGET_PROFILE}" && "${BUILD_ALL}" != "true" ]]; then
+++    echo "ERROR: Specify --profile NAME or --all"
+++    echo "Available profiles:"
+++    for d in "${VMS_DIR}"/*/; do
+++        [[ -f "${d}/vm.conf" ]] || continue
+++        source "${d}/vm.conf"
+++        echo "  - ${VM_NAME}: ${VM_DESCRIPTION:-N/A}"
+++    done
+++    exit 1
+++fi
+++
+++build_rootfs() {
+++    local vm_name="$1"
+++    local profile_dir="${VMS_DIR}/${vm_name}"
+++    local output_vm_dir="${OUTPUT_DIR}/${vm_name}"
+++    local mount_point="/tmp/avf-rootfs-${vm_name}-$$"
+++
+++    if [[ ! -f "${profile_dir}/vm.conf" ]]; then
+++        echo "ERROR: Profile ${vm_name} not found"
+++        return 1
+++    fi
+++
+++    source "${profile_dir}/vm.conf"
+++    local image_size="${VM_DISK_SIZE_GB:-10}"
+++    local output_file="${output_vm_dir}/root_part"
+++
+++    echo ""
+++    echo "================================================================"
+++    echo "  Building rootfs: ${VM_NAME}"
+++    echo "  Description: ${VM_DESCRIPTION:-N/A}"
+++    echo "  Size: ${image_size}GB"
+++    echo "  Output: ${output_vm_dir}"
+++    echo "================================================================"
+++
+++    mkdir -p "${output_vm_dir}"
+++
+++    echo "[1/7] Creating ${image_size}GB ext4 image..."
+++    truncate -s "${image_size}G" "${output_file}"
+++    mkfs.ext4 -F -L "AVF_${VM_NAME}" "${output_file}"
+++
+++    echo "[2/7] Mounting image..."
+++    mkdir -p "${mount_point}"
+++    mount -o loop "${output_file}" "${mount_point}"
+++
+++    local _cleanup_done=false
+++    cleanup() {
+++        if [[ "${_cleanup_done}" == "false" ]]; then
+++            _cleanup_done=true
+++            umount -lf "${mount_point}/dev" 2>/dev/null || true
+++            umount -lf "${mount_point}/sys" 2>/dev/null || true
+++            umount -lf "${mount_point}/proc" 2>/dev/null || true
+++            umount -lf "${mount_point}" 2>/dev/null || true
+++            rmdir "${mount_point}" 2>/dev/null || true
+++        fi
+++    }
+++    trap cleanup EXIT
+++
+++    echo "[3/7] Bootstrapping Debian ${DEBIAN_RELEASE}..."
+++    debootstrap --arch=amd64 "${DEBIAN_RELEASE}" "${mount_point}" "${DEBIAN_MIRROR}"
+++
+++    # apt, kernel postinst hooks and podman need these inside the chroot.
+++    mount -t proc proc "${mount_point}/proc"
+++    mount -t sysfs sysfs "${mount_point}/sys"
+++    mount --bind /dev "${mount_point}/dev"
+++
+++    echo "[4/7] Configuring base system..."
+++    echo "${VM_NAME}" > "${mount_point}/etc/hostname"
+++    cat > "${mount_point}/etc/hosts" <<HOSTS
+++127.0.0.1   localhost
+++127.0.1.1   ${VM_NAME}
+++::1         localhost ip6-localhost ip6-loopback
+++HOSTS
+++
+++    if [[ -n "${ROOT_PASSWORD}" ]]; then
+++        echo "  WARNING: enabling root login with a password (test images only)"
+++        echo "root:${ROOT_PASSWORD}" | chroot "${mount_point}" chpasswd
+++    fi
+++
+++    # The ROOT partition is the first partition of the VM's composite disk.
+++    cat > "${mount_point}/etc/fstab" <<'FSTAB'
+++/dev/vda1  /  ext4  rw,errors=remount-ro  0  1
+++FSTAB
+++
+++    # Redis (and other in-memory stores) need memory overcommit for background
+++    # saves and replication; it logs a warning at startup without it.
+++    mkdir -p "${mount_point}/etc/sysctl.d"
+++    cat > "${mount_point}/etc/sysctl.d/90-containers.conf" <<'SYSCTL'
+++vm.overcommit_memory = 1
+++SYSCTL
+++
+++    mkdir -p "${mount_point}/etc/systemd/system/getty.target.wants"
+++    ln -sf /lib/systemd/system/serial-getty@.service \
+++        "${mount_point}/etc/systemd/system/getty.target.wants/serial-getty@hvc0.service"
+++
+++    mkdir -p "${mount_point}/etc/systemd/network"
+++    cat > "${mount_point}/etc/systemd/network/80-dhcp.network" <<NET
+++[Match]
+++Name=en* eth*
+++
+++[Network]
+++DHCP=yes
+++NET
+++
+++    # Print the VM's IPv4 address on the console (console.log on Android) once
+++    # DHCP has assigned it. Only a VM started with networking has a NIC.
+++    cat > "${mount_point}/usr/local/bin/report-ip" <<'IP'
+++#!/bin/sh
+++if ! ip -o link show | grep -qE '^[0-9]+: (en|eth)'; then
+++    echo "report-ip: no network interface (VM started without networking)"
+++    exit 0
+++fi
+++for i in $(seq 60); do
+++    addr=$(ip -4 -o addr show scope global | awk '$2 ~ /^(en|eth)/ {print $2, $4}')
+++    if [ -n "$addr" ]; then
+++        echo "report-ip: $addr"
+++        exit 0
+++    fi
+++    sleep 1
+++done
+++echo "report-ip: no IPv4 address from DHCP after 60 s"
+++exit 1
+++IP
+++    chmod 755 "${mount_point}/usr/local/bin/report-ip"
+++    # Type=simple so boot does not wait for the DHCP lease.
+++    cat > "${mount_point}/etc/systemd/system/report-ip.service" <<'SVC'
+++[Unit]
+++Description=Report the VM's IPv4 address on the console
+++After=systemd-networkd.service
+++
+++[Service]
+++Type=simple
+++ExecStart=/usr/local/bin/report-ip
+++StandardOutput=journal+console
+++
+++[Install]
+++WantedBy=multi-user.target
+++SVC
+++    mkdir -p "${mount_point}/etc/systemd/system/multi-user.target.wants"
+++    ln -sf /etc/systemd/system/report-ip.service \
+++        "${mount_point}/etc/systemd/system/multi-user.target.wants/report-ip.service"
+++
+++    echo "[5/7] Installing kernel, podman and container tooling..."
+++    chroot "${mount_point}" /bin/bash <<'CHROOT_INSTALL'
+++export DEBIAN_FRONTEND=noninteractive
+++apt-get update
+++apt-get install -y --no-install-recommends \
+++    linux-image-amd64 initramfs-tools \
+++    systemd-resolved \
+++    podman containers-storage netavark aardvark-dns \
+++    uidmap ca-certificates iproute2 iptables procps less
+++
+++# Root disk and console drivers must be in the initramfs to mount /dev/vda1.
+++cat >> /etc/initramfs-tools/modules <<'M'
+++virtio_pci
+++virtio_blk
+++virtio_console
+++ext4
+++M
+++update-initramfs -u -k all
+++
+++systemctl enable systemd-networkd
+++# Don't hold network-online.target for 2 minutes: most VMs have no network
+++# (only one VM per device can), and containers don't need it to start.
+++systemctl mask systemd-networkd-wait-online.service
+++systemctl enable systemd-resolved
+++
+++mkdir -p /etc/containers
+++# podman refuses to run unless driver, runroot and graphroot are all set.
+++cat > /etc/containers/storage.conf <<'S'
+++[storage]
+++driver = "overlay"
+++runroot = "/run/containers/storage"
+++graphroot = "/var/lib/containers/storage"
+++S
+++
+++cat > /etc/containers/registries.conf <<'R'
+++unqualified-search-registries = ["docker.io"]
+++[[registry]]
+++location = "docker.io"
+++R
+++
+++apt-get clean
+++rm -rf /var/lib/apt/lists/*
+++CHROOT_INSTALL
+++
+++    echo "[6/7] Pre-pulling container images..."
+++    local container_list="${profile_dir}/containers.list"
+++    if [[ -f "${container_list}" ]]; then
+++        # systemd-resolved turns /etc/resolv.conf into a link to a /run file that
+++        # does not exist in the chroot; use the host resolver for the pulls.
+++        local guest_resolv
+++        guest_resolv="$(readlink "${mount_point}/etc/resolv.conf" || true)"
+++        cp --remove-destination /etc/resolv.conf "${mount_point}/etc/resolv.conf"
+++        while IFS= read -r image || [[ -n "${image}" ]]; do
+++            image="${image%%#*}"
+++            image="${image//[[:space:]]/}"
+++            [[ -z "${image}" ]] && continue
+++            echo "  Pulling: ${image}"
+++            # Images are baked in: a VM without a network could never fetch them later.
+++            if ! chroot "${mount_point}" podman pull "${image}"; then
+++                echo "ERROR: Failed to pull ${image}"
+++                return 1
+++            fi
+++        done < "${container_list}"
+++        if [[ -n "${guest_resolv}" ]]; then
+++            ln -sf "${guest_resolv}" "${mount_point}/etc/resolv.conf"
+++        fi
+++        echo "  Images in rootfs:"
+++        chroot "${mount_point}" podman images
+++    fi
+++
+++    echo "[7/7] Configuring container auto-start, exporting kernel and VM config..."
+++    # Containers only need to listen on their ports, so start them at
+++    # network.target instead of waiting for network-online.target (most VMs have
+++    # no network). Unit output also goes to the console, which is the only log
+++    # visible from Android (console.log).
+++    cat > "${mount_point}/etc/systemd/system/podman-container@.service" <<'SVC'
+++[Unit]
+++Description=Podman Container: %i
+++After=network.target
+++
+++[Service]
+++Type=simple
+++ExecStartPre=-/usr/bin/podman stop %i
+++ExecStart=/usr/bin/podman start --attach %i
+++ExecStop=/usr/bin/podman stop -t 30 %i
+++Restart=on-failure
+++RestartSec=10
+++StandardOutput=journal+console
+++StandardError=journal+console
+++
+++[Install]
+++WantedBy=multi-user.target
+++SVC
+++
+++    local provision_conf="${profile_dir}/provision.conf"
+++    if [[ -f "${provision_conf}" ]]; then
+++        install -d "${mount_point}/etc/containers"
+++        cp "${provision_conf}" "${mount_point}/etc/containers/provision.conf"
+++
+++        cat > "${mount_point}/usr/local/bin/provision-containers" <<'PROV'
+++#!/bin/bash
+++# Create the containers listed in provision.conf and enable them at boot.
+++# Format: name|image|ports(space-sep)|volumes(space-sep)|extra-args
+++# A failing entry is reported and skipped; the done-stamp is only written when
+++# every entry succeeded, so failed entries are retried on the next boot.
+++#
+++# Bind-mount volumes (host path starting with /) whose host directory is empty
+++# are first filled with the image's content at the mount target, like Docker
+++# named volumes. Otherwise an empty host directory would hide the image's
+++# defaults (e.g. nginx's conf.d/default.conf and html/index.html).
+++set -uo pipefail
+++CONFIG="${1:-/etc/containers/provision.conf}"
+++[[ -f "$CONFIG" ]] || exit 0
+++
+++# seed_volumes <image> <volume>...
+++seed_volumes() {
+++    local image="$1" v host rest target tmp=""
+++    shift
+++    for v in "$@"; do
+++        host="${v%%:*}"
+++        rest="${v#*:}"
+++        target="${rest%%:*}"
+++        [[ "$v" == *:* && "$host" == /* && -z "$(ls -A "$host" 2>/dev/null)" ]] || continue
+++        if [[ -z "$tmp" ]]; then
+++            tmp=$(podman create --pull=never "$image") || return 1
+++        fi
+++        # A missing target path in the image just means there is nothing to seed.
+++        podman cp "${tmp}:${target}/." "${host}/" >/dev/null 2>&1 || true
+++        if [[ -n "$(ls -A "$host" 2>/dev/null)" ]]; then
+++            echo "provision-containers: seeded ${host} from ${image}:${target}"
+++        fi
+++    done
+++    [[ -z "$tmp" ]] || podman rm -f "$tmp" >/dev/null
+++}
+++
+++failed=0
+++while IFS='|' read -r name image ports volumes extra <&3 || [[ -n "$name" ]]; do
+++    [[ "$name" =~ ^[[:space:]]*# || -z "$name" ]] && continue
+++    args=(--name "$name")
+++    for p in $ports; do
+++        args+=(-p "$p")
+++    done
+++    for v in $volumes; do
+++        # Only bind mounts (/host:/target) need a host directory; named and
+++        # anonymous volumes are managed by podman.
+++        if [[ "$v" == *:* && "${v%%:*}" == /* ]]; then
+++            mkdir -p "${v%%:*}"
+++        fi
+++        args+=(-v "$v")
+++    done
+++    podman rm -f "$name" >/dev/null 2>&1 || true
+++    # shellcheck disable=SC2086 # volumes is a space-separated list
+++    seed_volumes "$image" $volumes
+++    # Images are pre-pulled at build time and most VMs have no network, so never
+++    # try to pull: a missing image then fails fast with a clear error.
+++    # shellcheck disable=SC2086 # extra-args is a space-separated option list
+++    if podman create --pull=never "${args[@]}" $extra "$image" &&
+++        systemctl enable "podman-container@${name}.service"; then
+++        systemctl start --no-block "podman-container@${name}.service"
+++        echo "provision-containers: created ${name} (${image})"
+++    else
+++        echo "provision-containers: FAILED to create ${name} (${image})" >&2
+++        failed=1
+++    fi
+++done 3< "$CONFIG"
+++
+++[[ "$failed" -eq 0 ]] || exit 1
+++touch /var/lib/provision-containers.done
+++PROV
+++        chmod 755 "${mount_point}/usr/local/bin/provision-containers"
+++
+++        cat > "${mount_point}/etc/systemd/system/provision-containers.service" <<'SVC'
+++[Unit]
+++Description=Create podman containers from /etc/containers/provision.conf
+++After=local-fs.target
+++ConditionPathExists=!/var/lib/provision-containers.done
+++
+++[Service]
+++Type=oneshot
+++ExecStart=/usr/local/bin/provision-containers
+++RemainAfterExit=yes
+++StandardOutput=journal+console
+++StandardError=journal+console
+++
+++[Install]
+++WantedBy=multi-user.target
+++SVC
+++        mkdir -p "${mount_point}/etc/systemd/system/multi-user.target.wants"
+++        ln -sf /etc/systemd/system/provision-containers.service \
+++            "${mount_point}/etc/systemd/system/multi-user.target.wants/provision-containers.service"
+++    fi
+++
+++    local kver
+++    kver="$(ls "${mount_point}/lib/modules" | sort -V | tail -1)"
+++    cp "${mount_point}/boot/vmlinuz-${kver}" "${output_vm_dir}/vmlinuz"
+++    cp "${mount_point}/boot/initrd.img-${kver}" "${output_vm_dir}/initrd.img"
+++    "${SCRIPT_DIR}/generate_vm_config.sh" "${profile_dir}" "${output_vm_dir}/vm_config.json"
+++
+++    cleanup
+++    trap - EXIT
+++    echo "Built: ${output_file}"
+++    echo "Built: ${output_vm_dir}/vmlinuz (kernel ${kver})"
+++    echo "Built: ${output_vm_dir}/initrd.img"
+++    echo "Built: ${output_vm_dir}/vm_config.json"
+++}
+++
+++if [[ "${BUILD_ALL}" == "true" ]]; then
+++    for d in "${VMS_DIR}"/*/; do
+++        [[ -f "${d}/vm.conf" ]] || continue
+++        source "${d}/vm.conf"
+++        build_rootfs "${VM_NAME}"
+++    done
+++else
+++    build_rootfs "${TARGET_PROFILE}"
+++fi
++diff --git a/avf-container-vm/scripts/gen/generate_vm_config.sh b/avf-container-vm/scripts/gen/generate_vm_config.sh
++new file mode 100755
++index 00000000..55eb1b86
++--- /dev/null
+++++ b/avf-container-vm/scripts/gen/generate_vm_config.sh
++@@ -0,0 +1,90 @@
+++#!/bin/bash
+++# Copyright (C) 2026 Intel Corporation
+++# SPDX-License-Identifier: MIT
+++# =============================================================================
+++# generate_vm_config.sh - Generate vm_config.json + launch.conf from vm.conf
+++# =============================================================================
+++# vm_config.json only carries keys the `vm run` config parser understands
+++# (packages/modules/Virtualization/libs/vmconfig). Unknown keys such as
+++# "network" or "gpu" would be silently ignored. launch.conf holds settings
+++# that must be passed on the `vm run` command line instead.
+++
+++set -euo pipefail
+++
+++PROFILE_DIR="${1:?Usage: $0 <vm-profile-dir> [output-path]}"
+++OUTPUT="${2:-${PROFILE_DIR}/vm_config.json}"
+++LAUNCH_CONF="$(dirname "${OUTPUT}")/launch.conf"
+++
+++if [[ ! -f "${PROFILE_DIR}/vm.conf" ]]; then
+++    echo "ERROR: ${PROFILE_DIR}/vm.conf not found"
+++    exit 1
+++fi
+++
+++source "${PROFILE_DIR}/vm.conf"
+++
+++# vm_config.json only knows one_cpu/match_host; the CLI also takes cpu_count=N
+++# and always overrides the JSON value, so the launcher uses launch.conf.
+++case "${VM_CPUS:-1}" in
+++    match_host)
+++        JSON_CPU="match_host"
+++        CLI_CPU="match_host"
+++        ;;
+++    1)
+++        JSON_CPU="one_cpu"
+++        CLI_CPU="one_cpu"
+++        ;;
+++    *[!0-9]*)
+++        echo "ERROR: VM_CPUS must be match_host or a CPU count, got '${VM_CPUS}'"
+++        exit 1
+++        ;;
+++    *)
+++        JSON_CPU="one_cpu"
+++        CLI_CPU="cpu_count=${VM_CPUS}"
+++        ;;
+++esac
+++
+++# Networking is a `vm run` flag, not a vm_config.json key (the launcher passes
+++# --network-supported). Only one VM on a device can have a network.
+++case "${VM_NETWORK:-false}" in
+++    true|false) ;;
+++    *)
+++        echo "ERROR: VM_NETWORK must be true or false, got '${VM_NETWORK}'"
+++        exit 1
+++        ;;
+++esac
+++
+++DEVICE_VM_DIR="/data/local/tmp/avf-vms/${VM_NAME}"
+++mkdir -p "$(dirname "${OUTPUT}")"
+++
+++cat > "${OUTPUT}" <<VMJSON
+++{
+++    "name": "${VM_NAME}",
+++    "disks": [
+++        {
+++            "partitions": [
+++                {
+++                    "label": "ROOT",
+++                    "path": "${DEVICE_VM_DIR}/root_part",
+++                    "writable": true
+++                }
+++            ],
+++            "writable": true
+++        }
+++    ],
+++    "kernel": "${DEVICE_VM_DIR}/vmlinuz",
+++    "initrd": "${DEVICE_VM_DIR}/initrd.img",
+++    "params": "root=/dev/vda1 rw console=ttyS0",
+++    "protected": false,
+++    "cpu_topology": "${JSON_CPU}",
+++    "platform_version": "~1.0",
+++    "memory_mib": ${VM_MEMORY_MB}
+++}
+++VMJSON
+++
+++cat > "${LAUNCH_CONF}" <<CONF
+++VM_CPU_TOPOLOGY=${CLI_CPU}
+++VM_NETWORK=${VM_NETWORK:-false}
+++CONF
+++
+++echo "Generated: ${OUTPUT} (VM: ${VM_NAME}, ${VM_MEMORY_MB}MB, cpu_topology=${CLI_CPU}, network=${VM_NETWORK:-false})"
+++echo "Generated: ${LAUNCH_CONF}"
++diff --git a/avf-container-vm/scripts/push_vm_to_device_staging.sh b/avf-container-vm/scripts/push_vm_to_device_staging.sh
++new file mode 100755
++index 00000000..4e2db373
++--- /dev/null
+++++ b/avf-container-vm/scripts/push_vm_to_device_staging.sh
++@@ -0,0 +1,52 @@
+++#!/usr/bin/env bash
+++# Copyright (C) 2026 Intel Corporation
+++# SPDX-License-Identifier: MIT
+++# Sideload a VM's artifacts to /data/local/tmp/avf-vms/<vm-name>/ where
+++# avf_vm_launcher.sh picks them up on boot.
+++set -euo pipefail
+++
+++if [[ $# -lt 2 ]]; then
+++    echo "Usage: $0 <vm-name> <artifact-dir> [adb-serial]"
+++    echo "  <artifact-dir> must contain root_part and vm_config.json; vmlinuz,"
+++    echo "  initrd.img, efi_part and launch.conf are pushed when present."
+++    exit 1
+++fi
+++
+++VM_NAME="$1"
+++SRC_DIR="$2"
+++SERIAL="${3:-}"
+++ADB_ARGS=()
+++
+++if [[ -n "${SERIAL}" ]]; then
+++    ADB_ARGS=(-s "${SERIAL}")
+++fi
+++
+++for f in root_part vm_config.json; do
+++    if [[ ! -f "${SRC_DIR}/${f}" ]]; then
+++        echo "Missing ${SRC_DIR}/${f}"
+++        exit 1
+++    fi
+++done
+++
+++TARGET_DIR="/data/local/tmp/avf-vms/${VM_NAME}"
+++
+++# The launcher only resolves $PAYLOAD_DIR; any other absolute path must already
+++# point into the target directory.
+++bad_paths=$(grep -oE '"(path|image|kernel|initrd|bootloader)"[[:space:]]*:[[:space:]]*"[^"]*"' \
+++        "${SRC_DIR}/vm_config.json" | sed -E 's/.*"([^"]*)"$/\1/' |
+++    grep -v -e "^${TARGET_DIR}/" -e '^\$PAYLOAD_DIR/' || true)
+++if [[ -n "${bad_paths}" ]]; then
+++    echo "WARNING: vm_config.json references files outside ${TARGET_DIR}:"
+++    echo "${bad_paths}" | sed 's/^/  /'
+++fi
+++
+++adb "${ADB_ARGS[@]}" shell "mkdir -p ${TARGET_DIR}"
+++for f in root_part vm_config.json vmlinuz initrd.img efi_part launch.conf; do
+++    if [[ -f "${SRC_DIR}/${f}" ]]; then
+++        adb "${ADB_ARGS[@]}" push "${SRC_DIR}/${f}" "${TARGET_DIR}/${f}"
+++    fi
+++done
+++
+++echo "Staged ${VM_NAME} under ${TARGET_DIR}"
+++echo "Start it by rebooting the device, or (restarts all VMs):"
+++echo "  adb root && adb shell 'stop avf_vm_launcher; start avf_vm_launcher'"
++diff --git a/avf-container-vm/scripts/validate_option_c_runtime.sh b/avf-container-vm/scripts/validate_option_c_runtime.sh
++new file mode 100755
++index 00000000..e159fccb
++--- /dev/null
+++++ b/avf-container-vm/scripts/validate_option_c_runtime.sh
++@@ -0,0 +1,51 @@
+++#!/usr/bin/env bash
+++# Copyright (C) 2026 Intel Corporation
+++# SPDX-License-Identifier: MIT
+++set -euo pipefail
+++
+++SERIAL="${1:-}"
+++ADB_ARGS=()
+++if [[ -n "${SERIAL}" ]]; then
+++    ADB_ARGS=(-s "${SERIAL}")
+++fi
+++
+++run() {
+++    adb "${ADB_ARGS[@]}" shell "$1"
+++}
+++
+++echo "=== AVF Option C Validation ==="
+++echo "[1] SELinux mode"
+++run "getenforce"
+++
+++echo "[2] Hypervisor properties"
+++run "getprop ro.boot.hypervisor.vm.supported; getprop ro.boot.hypervisor.protected_vm.supported; getprop ro.boot.hypervisor.version"
+++
+++echo "[3] AVF support"
+++run "/apex/com.android.virt/bin/vm info"
+++
+++echo "[4] Launcher service state (empty = service never defined/started)"
+++run "getprop init.svc.avf_vm_launcher; ls -l /product/etc/init/init.container-vm.rc /product/bin/avf_vm_launcher.sh 2>&1 || true"
+++
+++echo "[5] Sideloaded VM payloads"
+++run "ls -d /data/local/tmp/avf-vms/*/ >/dev/null 2>&1 || echo 'No payloads under /data/local/tmp/avf-vms'; for d in /data/local/tmp/avf-vms/*/; do [ -d \"\$d\" ] || continue; echo \"--- \$d\"; ls -laZ \"\$d\"; done"
+++
+++echo "[6] Running VMs"
+++run "/apex/com.android.virt/bin/vm list"
+++
+++echo "[7] Launcher logs"
+++run "logcat -d -s avf_vm_launcher | tail -50"
+++
+++echo "[8] VM processes"
+++run "ps -eZ | grep crosvm || echo 'No crosvm processes running'"
+++
+++echo "[9] VM console output (last 20 lines per VM)"
+++run "for f in /data/local/tmp/avf-vms/*/console.log; do [ -f \"\$f\" ] || continue; echo \"--- \$f\"; tail -20 \"\$f\"; done"
+++
+++echo "[10] SELinux denials for AVF"
+++run "logcat -d -b all | grep 'avc:' | grep -E 'crosvm|virtualizationmanager|virtualizationservice|vmnic|scontext=u:r:shell' | tail -20 || true"
+++
+++echo "[11] VM networking (only the VM with VM_NETWORK=true)"
+++run "ip -4 addr show avf_tap_fixed 2>/dev/null || echo 'No avf_tap_fixed: no networked VM running'; ip neigh show dev avf_tap_fixed 2>/dev/null || true"
+++run "grep -h 'report-ip' /data/local/tmp/avf-vms/*/console.log 2>/dev/null || echo 'No report-ip lines in console logs'"
+++
+++echo "Validation completed."
++diff --git a/avf-container-vm/vms/demo-backend/containers.list b/avf-container-vm/vms/demo-backend/containers.list
++new file mode 100644
++index 00000000..e3646267
++--- /dev/null
+++++ b/avf-container-vm/vms/demo-backend/containers.list
++@@ -0,0 +1,4 @@
+++# Containers for Demo Backend VM
+++# One image per line. Lines starting with # are ignored.
+++docker.io/library/nginx:alpine
+++docker.io/library/redis:7-alpine
++diff --git a/avf-container-vm/vms/demo-backend/provision.conf b/avf-container-vm/vms/demo-backend/provision.conf
++new file mode 100644
++index 00000000..d34c146e
++--- /dev/null
+++++ b/avf-container-vm/vms/demo-backend/provision.conf
++@@ -0,0 +1,8 @@
+++# Container provisioning config for Demo Backend VM
+++# Format: name|image|ports(space-sep)|volumes(space-sep)|extra-args
+++# Containers listed here are pre-created and auto-started via systemd on VM boot.
+++# Empty bind-mount folders are filled with the image's files on first boot, so
+++# /data/nginx/conf and /data/nginx/html start with nginx's default site.
+++
+++nginx-proxy|docker.io/library/nginx:alpine|8080:80 8443:443|/data/nginx/conf:/etc/nginx/conf.d /data/nginx/html:/usr/share/nginx/html|
+++redis-cache|docker.io/library/redis:7-alpine|6379:6379|/data/redis:/data|--env REDIS_MAXMEMORY=256mb
++diff --git a/avf-container-vm/vms/demo-backend/vm.conf b/avf-container-vm/vms/demo-backend/vm.conf
++new file mode 100644
++index 00000000..100be653
++--- /dev/null
+++++ b/avf-container-vm/vms/demo-backend/vm.conf
++@@ -0,0 +1,6 @@
+++VM_NAME="demo-backend"
+++VM_DESCRIPTION="Default AVF demo backend VM"
+++VM_MEMORY_MB=2048
+++VM_CPUS="2"
+++VM_NETWORK=true
+++VM_DISK_SIZE_GB=10
++diff --git a/groups/device-specific/caas/product.mk b/groups/device-specific/caas/product.mk
++index e2973a5a..d91b4a68 100644
++--- a/groups/device-specific/caas/product.mk
+++++ b/groups/device-specific/caas/product.mk
++@@ -27,9 +27,14 @@ ifeq ($(ENABLE_AVF),true)
++ $(call inherit-product, packages/modules/Virtualization/apex/product_packages.mk)
++ PRODUCT_PACKAGES += com.android.virt
++ 
+++# AVF Container VM - sideloaded VMs (/data/local/tmp/avf-vms) auto-started on boot
+++PRODUCT_PACKAGES += init.container-vm.rc
+++PRODUCT_PACKAGES += avf_vm_launcher.sh
+++
++ # AVF hypervisor capability properties for VirtualizationService
++ PRODUCT_COPY_FILES += \
++     $(LOCAL_PATH)/init.avf.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.avf.rc
+++
++ endif
++ 
++ # PRODUCT_PACKAGES += androidx.window.extensions \
++-- 
++2.34.1
++
+-- 
+2.34.1
+
