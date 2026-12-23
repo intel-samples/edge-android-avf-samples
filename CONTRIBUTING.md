@@ -1,7 +1,6 @@
 ## Pull requests
 
-Please adhere to the coding conventions used throughout the project. If in doubt, consult the
-[Effective Go](https://golang.org/doc/effective_go.html) style guide.
+Please adhere to the coding conventions used throughout the project.
 
 Adhering to the following process is the best way to get your work included in the project:
 
@@ -10,13 +9,13 @@ Adhering to the following process is the best way to get your work included in t
 
    ```bash
    # Clone your fork of the repo into the current directory
-   git clone https://github.com/intel-samples/langchain-samples.git
+   git clone https://github.com/intel-samples/edge-android-avf-samples.git
 
    # Navigate to the newly cloned directory
-   cd langchain-samples
+   cd edge-android-avf-samples
 
    # Assign the original repo to a remote called "upstream"
-   git remote add upstream https://github.com/intel-samples/langchain-samples.git
+   git remote add upstream https://github.com/intel-samples/edge-android-avf-samples.git
    ```
 
 2. If you cloned a while ago, get the latest changes from upstream:
@@ -118,19 +117,7 @@ Must be one of the following:
 
 Should be one of the following:
 Modules:
-* **cli**: A change or addition to application interface
 * **config**: A change or addition to service configuration
-* **deps**: A change or addition to dependencies (primarily used by dependabot)
-* **deps-dev**: A change or addition to developer dependencies (primarily used by dependabot)
-* **docker**: A change or addition to docker file or composition
-* **gh-actions**: A change or addition to GitHub actions
-* **heci**: A change or addition to heci functionality
-* **lib**: A change or addition that affects RPC built as a library
-* **lme**: A change or addition to local management engine functionality
-* **lms**: A change or addition to local management service functionality
-* **lmx**: A change or addition to both lme and lms functionality
-* **pthi**: A change or addition to pthi functionality
-* **rps**: A change or addition to interactions with Remote Provisioning Server
 * **sample**: A change or addition to the sample application
 * **utils**: A change or addition to the utility functions
 * *no scope*:  If no scope is provided, it is assumed the PR does not apply to the above scopes
